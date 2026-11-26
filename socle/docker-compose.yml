@@ -1,0 +1,33 @@
+networks:
+  cloud89-socle:
+    name: cloud89-socle
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+services:
+  caddy:
+    image: caddy:2
+    container_name: cloud89-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ./conf.d:/etc/caddy/conf.d
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - cloud89-socle
+
+  garage:
+    image: dxflrs/garage:v2.5.0
+    container_name: cloud89-garage
+    restart: unless-stopped
+    volumes:
+      - ./garage.toml:/etc/garage.toml
+      - /var/lib/garage:/var/lib/garage
+    networks:
+      - cloud89-socle

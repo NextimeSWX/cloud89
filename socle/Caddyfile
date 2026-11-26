@@ -1,0 +1,17 @@
+{
+    auto_https off
+}
+
+:2019 {
+    metrics
+}
+
+http://s3.cloud89.localhost {
+    reverse_proxy cloud89-garage:3900
+}
+
+import /etc/caddy/conf.d/*.conf
+
+http://cloud89.localhost, http://localhost {
+    respond "Bienvenue sur l'infrastructure Cloud89 !\n" 200
+}

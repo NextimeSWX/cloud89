@@ -1,0 +1,14 @@
+#!/bin/bash
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+TENANT_ID="$1"
+shift || true
+
+if [ -z "$TENANT_ID" ] || [ $# -lt 2 ]; then
+    echo "Usage: ./client <mon_tenant_id> <action> <target_tenant> [args...]"
+    echo "Exemple: ./client tenant1 status tenant1"
+    exit 1
+fi
+
+exec "$SCRIPT_DIR/cloud89" --as "$TENANT_ID" "$@"

@@ -1,0 +1,255 @@
+#!/bin/bash
+set -e
+
+BASE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+LOG_FILE="$BASE_DIR/control-plane/control-plane.log"
+CONF_DIR="$BASE_DIR/socle/conf.d"
+BACKUP_DIR="$BASE_DIR/backups"
+SECRETS_DIR="$BASE_DIR/control-plane/.secrets"
+
+mkdir -p "$CONF_DIR" "$BACKUP_DIR" "$SECRETS_DIR"
+chmod 700 "$SECRETS_DIR"
+
+log_action() {
+    local caller="$1"
+    local tenant="$2"
+    local action="$3"
+    local status="$4"
+    local detail="${5:-}"
+    echo "$(date -u +'%Y-%m-%dT%H:%M:%SZ') | CALLER:$caller | TARGET:$tenant | ACTION:$action | STATUS:$status | $detail" >> "$LOG_FILE"
+}
+
+check_auth() {
+    local caller="$1"
+    local target="$2"
+    local action="$3"
+    if [ "$caller" != "admin" ] && [ "$caller" != "$target" ]; then
+        log_action "$caller" "$target" "$action" "DENIED" "Cross-tenant access attempt blocked (EX-06)"
+        echo "ERREUR [EX-06] : Accès refusé. Le tenant '$caller' n'est pas autorisé à agir sur '$target'." >&2
+        exit 1
+    fi
+}
+
+reload_caddy() {
+    docker exec cloud89-caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1
+}
+
+create_tenant() {
+    local CALLER="$1"
+    local TENANT="$2"
+    check_auth "$CALLER" "$TENANT" "CREATE_TENANT"
+
+    local NET_NAME="net-$TENANT"
+    local DB_CONTAINER="postgres-$TENANT"
+    local SECRET_FILE="$SECRETS_DIR/$TENANT.env"
+
+    # 1. Réseau isolé sans sortie Internet (EX-07)
+    if ! docker network inspect "$NET_NAME" >/dev/null 2>&1; then
+        docker network create --internal "$NET_NAME" >/dev/null
+        docker network connect "$NET_NAME" cloud89-caddy
+    fi
+
+    # 2. Mot de passe DB généré aléatoirement (EX-02 / EX-11)
+    if [ ! -f "$SECRET_FILE" ]; then
+        local DB_PASS
+        DB_PASS=$(openssl rand -hex 16)
+        cat << EOSEC > "$SECRET_FILE"
+DB_NAME=db_$TENANT
+DB_USER=user_$TENANT
+DB_PASSWORD=$DB_PASS
+EOSEC
+        chmod 600 "$SECRET_FILE"
+    fi
+    source "$SECRET_FILE"
+
+    # 3. Base de données PostgreSQL 17 managée (EX-02)
+    if ! docker ps -a --format '{{.Names}}' | grep -qE "^${DB_CONTAINER}$"; then
+        docker run -d \
+            --name "$DB_CONTAINER" \
+            --net "$NET_NAME" \
+            --restart unless-stopped \
+            --cpus="0.5" \
+            --memory="256m" \
+            -v "vol-db-$TENANT:/var/lib/postgresql/data" \
+            -e POSTGRES_DB="$DB_NAME" \
+            -e POSTGRES_USER="$DB_USER" \
+            -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+            postgres:17-alpine >/dev/null
+    fi
+
+    # 4. Deux instances applicatives CaaS bornées et résilientes (EX-04 / EX-08)
+    for i in 1 2; do
+        local APP_CONTAINER="app-$TENANT-$i"
+        if ! docker ps -a --format '{{.Names}}' | grep -qE "^${APP_CONTAINER}$"; then
+            docker run -d \
+                --name "$APP_CONTAINER" \
+                --net "$NET_NAME" \
+                --restart always \
+                --cpus="0.25" \
+                --memory="128m" \
+                -e INSTANCE_NAME="$APP_CONTAINER" \
+                -e DB_HOST="$DB_CONTAINER" \
+                -e DB_NAME="$DB_NAME" \
+                -e DB_USER="$DB_USER" \
+                -e DB_PASSWORD="$DB_PASSWORD" \
+                cloud89-app:v1 >/dev/null
+        fi
+    done
+
+    # 5. Configuration Caddy isolée avec healthcheck actif (EX-03 / EX-08)
+    cat << EOCADDY > "$CONF_DIR/$TENANT.conf"
+http://http://$TENANT.cloud89.localhost, http://app.$TENANT.cloud89.localhost {
+    reverse_proxy app-$TENANT-1:3000 app-$TENANT-2:3000 {
+        health_uri /health
+        health_interval 2s
+        health_timeout 1s
+        fail_duration 4s
+    }
+}
+EOCADDY
+
+    reload_caddy
+    log_action "$CALLER" "$TENANT" "CREATE_TENANT" "ACCEPTED" "Resources provisioned"
+    echo "Tenant '$TENANT' déployé -> http://$TENANT.cloud89.localhost"
+}
+
+scale_db() {
+    local CALLER="$1"
+    local TENANT="$2"
+    local CPUS="$3"
+    local MEM="$4"
+    check_auth "$CALLER" "$TENANT" "SCALE_DB"
+
+    local NET_NAME="net-$TENANT"
+    local DB_CONTAINER="postgres-$TENANT"
+    source "$SECRETS_DIR/$TENANT.env"
+
+    docker rm -f "$DB_CONTAINER" >/dev/null
+    docker run -d \
+        --name "$DB_CONTAINER" \
+        --net "$NET_NAME" \
+        --restart unless-stopped \
+        --cpus="$CPUS" \
+        --memory="$MEM" \
+        -v "vol-db-$TENANT:/var/lib/postgresql/data" \
+        -e POSTGRES_DB="$DB_NAME" \
+        -e POSTGRES_USER="$DB_USER" \
+        -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+        postgres:17-alpine >/dev/null
+
+    log_action "$CALLER" "$TENANT" "SCALE_DB" "ACCEPTED" "cpus=$CPUS mem=$MEM"
+    echo "Base '$DB_CONTAINER' redimensionnée (CPU=$CPUS, RAM=$MEM) sans changement d'endpoint."
+}
+
+backup_db() {
+    local CALLER="$1"
+    local TENANT="$2"
+    check_auth "$CALLER" "$TENANT" "BACKUP_DB"
+
+    source "$SECRETS_DIR/$TENANT.env"
+    local DUMP_FILE="$BACKUP_DIR/${TENANT}_latest.sql"
+    docker exec "postgres-$TENANT" pg_dump -U "$DB_USER" "$DB_NAME" > "$DUMP_FILE"
+
+    log_action "$CALLER" "$TENANT" "BACKUP_DB" "ACCEPTED" "Saved to $DUMP_FILE"
+    echo "Sauvegarde effectuée : $DUMP_FILE"
+}
+
+restore_db() {
+    local CALLER="$1"
+    local TENANT="$2"
+    check_auth "$CALLER" "$TENANT" "RESTORE_DB"
+
+    local START_TS
+    START_TS=$(date +%s.%N)
+    local NET_NAME="net-$TENANT"
+    local DB_CONTAINER="postgres-$TENANT"
+    local DUMP_FILE="$BACKUP_DIR/${TENANT}_latest.sql"
+    source "$SECRETS_DIR/$TENANT.env"
+
+    if [ ! -f "$DUMP_FILE" ]; then
+        log_action "$CALLER" "$TENANT" "RESTORE_DB" "DENIED" "Missing backup file"
+        echo "ERREUR : Aucun backup trouvé ($DUMP_FILE)" >&2
+        exit 1
+    fi
+
+    docker rm -f "$DB_CONTAINER" >/dev/null 2>&1 || true
+    docker volume rm "vol-db-$TENANT" >/dev/null 2>&1 || true
+
+    docker run -d \
+        --name "$DB_CONTAINER" \
+        --net "$NET_NAME" \
+        --restart unless-stopped \
+        --cpus="0.5" \
+        --memory="256m" \
+        -v "vol-db-$TENANT:/var/lib/postgresql/data" \
+        -e POSTGRES_DB="$DB_NAME" \
+        -e POSTGRES_USER="$DB_USER" \
+        -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+        postgres:17-alpine >/dev/null
+
+    until docker exec "$DB_CONTAINER" pg_isready -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; do
+        sleep 0.5
+    done
+
+    docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" < "$DUMP_FILE" >/dev/null
+
+    local END_TS
+    END_TS=$(date +%s.%N)
+    local DURATION
+    DURATION=$(awk "BEGIN {printf \"%.2f\", $END_TS - $START_TS}")
+
+    log_action "$CALLER" "$TENANT" "RESTORE_DB" "ACCEPTED" "RTO=${DURATION}s"
+    echo "Restauration de '$TENANT' terminée en ${DURATION} secondes (endpoint inchangé)."
+}
+
+status_tenant() {
+    local CALLER="$1"
+    local TENANT="$2"
+    check_auth "$CALLER" "$TENANT" "STATUS"
+    log_action "$CALLER" "$TENANT" "STATUS" "ACCEPTED" ""
+    docker ps --filter "name=$TENANT" --format "table {{.Names}}\t{{.Status}}\t{{.Image}}"
+}
+
+delete_tenant() {
+    local CALLER="$1"
+    local TENANT="$2"
+    check_auth "$CALLER" "$TENANT" "DELETE_TENANT"
+
+    docker rm -f "app-$TENANT-1" "app-$TENANT-2" "postgres-$TENANT" >/dev/null 2>&1 || true
+    docker network disconnect "net-$TENANT" cloud89-caddy >/dev/null 2>&1 || true
+    docker network rm "net-$TENANT" >/dev/null 2>&1 || true
+    rm -f "$CONF_DIR/$TENANT.conf"
+    reload_caddy
+
+    log_action "$CALLER" "$TENANT" "DELETE_TENANT" "ACCEPTED" "Resources removed (volume kept)"
+    echo "Tenant '$TENANT' supprimé."
+}
+
+if [ "$1" == "--as" ]; then
+    CALLER="$2"
+    shift 2
+else
+    CALLER="admin"
+fi
+
+CMD="$1"
+TENANT="$2"
+
+if [ -z "$CMD" ] || [ -z "$TENANT" ]; then
+    echo "Usage: ./cloud89 [--as <caller>] {create|status|backup-db|restore-db|scale-db|delete} <tenant> [args]"
+    exit 1
+fi
+
+case "$CMD" in
+    create)     create_tenant "$CALLER" "$TENANT" ;;
+    status)     status_tenant "$CALLER" "$TENANT" ;;
+    backup-db)  backup_db "$CALLER" "$TENANT" ;;
+    restore-db) restore_db "$CALLER" "$TENANT" ;;
+    scale-db)   scale_db "$CALLER" "$TENANT" "$3" "$4" ;;
+    delete)     delete_tenant "$CALLER" "$TENANT" ;;
+    *)
+        log_action "$CALLER" "$TENANT" "$CMD" "DENIED" "Unknown command"
+        echo "Commande inconnue : $CMD"
+        exit 1
+        ;;
+esac
