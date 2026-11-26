@@ -1,0 +1,4 @@
+- **Commande :** `pgbench -c 4 -j 2 -T 10` avant (`0.5 CPU / 256m`), `./control-plane/cloud89 scale-db tenant1 1.0 512m`, puis `pgbench -c 4 -j 2 -T 10` après.
+- **Sortie :** Avant : `tps = 189.610978` (`latency average = 21.096 ms`) — Après : `tps = 390.820468` (`latency average = 10.235 ms`), soit +106 % de transactions/s sans changement d'endpoint.
+- **Mécanisme :** `scale-db` recrée le conteneur `postgres-tenant1` avec les nouveaux quotas cgroups (`--cpus`, `--memory`) en rattachant le volume persistant `vol-db-tenant1` et le même alias DNS.
+- **Limite :** Le redimensionnement vertical nécessite un redémarrage du conteneur PostgreSQL (coupure brève de ~1 à 2 secondes pendant l'initialisation du moteur).

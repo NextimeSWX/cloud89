@@ -1,0 +1,4 @@
+- **Commande :** `./control-plane/cloud89 restore-db tenant1 && curl -s http://tenant1.cloud89.localhost/db`
+- **Sortie :** `Restauration de 'tenant1' terminée en 7.27 secondes (endpoint inchangé).` suivi de `{"message":"Écriture et lecture réussies dans Postgres !","total_db_entries":"1","instance":"app-tenant1-2"}`.
+- **Mécanisme :** Le reverse proxy Caddy (`socle/conf.d/tenant1.conf`) expose un FQDN fixe (`http://tenant1.cloud89.localhost`) et l'application résout la base via le nom DNS interne stable `postgres-tenant1` sur `net-tenant1`.
+- **Limite :** En l'absence de TLS interne (ACME désactivé en environnement `.localhost`), les échanges HTTP transitent en clair entre le client et Caddy.

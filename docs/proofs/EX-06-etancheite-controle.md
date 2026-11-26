@@ -1,0 +1,4 @@
+- **Commande :** `./control-plane/client tenant1 status tenant2`
+- **Sortie :** `ERREUR [EX-06] : Accès refusé. Le tenant 'tenant1' n'est pas autorisé à agir sur 'tenant2'.` (exit code `1` et entrée `CALLER:tenant1 | TARGET:tenant2 | ACTION:STATUS | STATUS:DENIED` dans `control-plane.log`).
+- **Mécanisme :** Le wrapper `control-plane/client` transmet l'identité de l'appelant (`--as <tenant_id>`) à `cloud89`, qui bloque et journalise toute action où `CALLER != TARGET` sans exposer le socket Docker.
+- **Limite :** L'authentification repose sur un paramètre CLI déclaratif en environnement de simulation, sans jeton cryptographique OIDC/JWT par utilisateur.

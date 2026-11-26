@@ -1,0 +1,4 @@
+- **Commande :** `./control-plane/cloud89 backup-db tenant1 && ./control-plane/cloud89 restore-db tenant1`
+- **Sortie :** `Sauvegarde effectuée : /home/user/cloud89/backups/tenant1_latest.sql` puis `Restauration de 'tenant1' terminée en 7.27 secondes (endpoint inchangé).`
+- **Mécanisme :** Instance `postgres:17-alpine` dédiée par tenant avec mot de passe généré aléatoirement (`openssl rand -hex 16`), volume persistant `vol-db-tenant1` et restauration automatisée via `pg_dump` / `psql`.
+- **Limite :** Sauvegarde logique à froid entraînant un RPO égal à l'intervalle entre deux exécutions de `backup-db` (pas de réplication streaming WAL en continu).

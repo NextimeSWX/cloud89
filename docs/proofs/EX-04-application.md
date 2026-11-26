@@ -1,0 +1,4 @@
+- **Commande :** `for i in 1 2 3 4; do curl -s http://tenant1.cloud89.localhost/; echo ""; done`
+- **Sortie :** Alternance des réponses HTML `Instance qui répond : app-tenant1-1` et `Instance qui répond : app-tenant1-2` avec statut HTTP `200`.
+- **Mécanisme :** Déploiement de 2 conteneurs `cloud89-app:v1` (`--cpus="0.25"`, `--memory="128m"`) configurés uniquement par variables d'environnement (`DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`) derrière le load balancer Caddy.
+- **Limite :** Le compteur `/stats` en mémoire vive (`visitCount`) est local à chaque conteneur et n'est pas partagé entre les deux réplicas.

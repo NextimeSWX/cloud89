@@ -1,0 +1,4 @@
+- **Commande :** `./control-plane/cloud89 create tenant2 && docker ps --filter "name=tenant2" --format "table {{.Names}}\t{{.Status}}\t{{.Image}}"`
+- **Sortie :** `Tenant 'tenant2' déployé -> http://tenant2.cloud89.localhost` et affichage des 3 conteneurs actifs (`app-tenant2-2`, `app-tenant2-1`, `postgres-tenant2`).
+- **Mécanisme :** Le script `control-plane/cloud89` orchestre la création du réseau `--internal`, de PostgreSQL, des 2 instances Node.js, du vhost Caddy (`caddy reload`) et trace chaque action dans `control-plane.log`.
+- **Limite :** Plan de contrôle en Bash mono-processus sans verrou distribué (risque de concurrence si deux créations sont lancées exactement au même instant).

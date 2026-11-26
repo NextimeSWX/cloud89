@@ -1,0 +1,4 @@
+- **Commande :** `./tests/test-matrix.sh`
+- **Sortie :** `[OK] App Tenant 1 -> Postgres Tenant 2 (Inter-tenant DB) -> Attendu: DENY | Obtenu: DENY` et `[OK] App Tenant 1 -> Internet (8.8.8.8:53) -> Attendu: DENY | Obtenu: DENY` (8/8 tests `[OK]`).
+- **Mécanisme :** Chaque tenant est isolé dans un réseau bridge dédié créé avec `--internal` (`net-tenant1`, `net-tenant2`), sans passerelle externe ni routage inter-tenant ; seul `cloud89-caddy` fait pont L7.
+- **Limite :** L'isolation repose sur les règles iptables/netfilter de l'hôte Linux ; une compromission du noyau hôte casserait le cloisonnement des namespaces réseau.
