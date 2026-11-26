@@ -1,0 +1,23 @@
+# Fichiers d'environnement et secrets
+.env
+*.env
+*.pem
+*.key
+
+# Dépendances applicatives
+node_modules/
+
+# Stockage local & volumes Docker
+data/
+storage/
+*.db
+*.sqlite
+
+# Logs
+*.log
+!control-plane/control-plane.log
+
+# Fichiers système et IDE
+.DS_Store
+.vscode/
+.idea/
