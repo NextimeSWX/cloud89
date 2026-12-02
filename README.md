@@ -231,6 +231,51 @@ Adaptez l'utilisateur, l'adresse SSH et le port selon votre connexion.
 
 ## Diagnostic
 
+```bash
+#Test status des conteneurs
+docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+
+#Test santé et la répartition de charge
+for i in 1 2 3 4; do curl -s http://tenant1.cloud89.localhost/health; echo ""; done
+
+#Test PostgreSQL accepte les connexions
+docker exec postgres-tenant1 pg_isready -U appuser -d appdb
+
+# Test écriture/lecture de bout en bout via l'application
+curl -s http://tenant1.cloud89.localhost/db
+
+# Test Garage status
+docker exec cloud89-garage /garage status
+
+# Test Vérifier l'accès S3 via Caddy et les droits IAM
+source control-plane/.secrets/s3-tenant1.env 2>/dev/null || source control-plane/.secrets/tenant1.env
+aws --endpoint-url http://s3.cloud89.localhost --region garage s3 ls s3://bucket-tenant1/
+
+#Test Inspecter qui est branché sur quel réseau
+docker network inspect cloud89-socle net-tenant1 net-tenant2 --format '{{.Name}} : {{range .Containers}}{{.Name}} {{end}}'
+
+
+
+
+
+#Checkup complet : 
+date && \
+docker ps -a --format "table {{.Names}}\t{{.Status}}" && \
+echo "--- HTTP & DB ---" && \
+curl -s -o /dev/null -w "Tenant1 Health: %{http_code}\n" http://tenant1.cloud89.localhost/health && \
+curl -s -o /dev/null -w "Tenant1 DB: %{http_code}\n" http://tenant1.cloud89.localhost/db && \
+curl -s -o /dev/null -w "Tenant2 Health: %{http_code}\n" http://tenant2.cloud89.localhost/health && \
+curl -s -o /dev/null -w "Tenant2 DB: %{http_code}\n" http://tenant2.cloud89.localhost/db && \
+echo "--- GARAGE S3 ---" && \
+docker exec cloud89-garage /garage status 2>&1 | tail -n 3
+```
+
+
+
+
+
+
+
 Lister les conteneurs arrêtés ou redémarrant :
 
 ```bash
