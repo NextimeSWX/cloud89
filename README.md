@@ -108,13 +108,13 @@ curl http://tenant1.cloud89.localhost/stats
 
 Routes disponibles :
 
-| Route | Description |
-|---|---|
-| `/` | Affiche l'instance applicative ayant répondu |
-| `/health` | Vérifie l'état de l'application |
-| `/db` | Insère puis compte une ligne dans PostgreSQL |
-| `/stats` | Affiche le compteur de visites de l'instance |
-| `/kill` | Arrête volontairement le processus applicatif |
+| Route     | Description                                   |
+| --------- | --------------------------------------------- |
+| `/`       | Affiche l'instance applicative ayant répondu  |
+| `/health` | Vérifie l'état de l'application               |
+| `/db`     | Insère puis compte une ligne dans PostgreSQL  |
+| `/stats`  | Affiche le compteur de visites de l'instance  |
+| `/kill`   | Arrête volontairement le processus applicatif |
 
 ### PostgreSQL
 
@@ -232,13 +232,16 @@ Adaptez l'utilisateur, l'adresse SSH et le port selon votre connexion.
 ## Diagnostic
 
 ```bash
-#Test status des conteneurs
+# Script de diagnostique du Cloud
+./diag-cloud89.sh
+
+# Test status des conteneurs
 docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 
-#Test santé et la répartition de charge
+# Test santé et la répartition de charge
 for i in 1 2 3 4; do curl -s http://tenant1.cloud89.localhost/health; echo ""; done
 
-#Test PostgreSQL accepte les connexions
+# Test PostgreSQL accepte les connexions
 docker exec postgres-tenant1 pg_isready -U appuser -d appdb
 
 # Test écriture/lecture de bout en bout via l'application
@@ -251,7 +254,7 @@ docker exec cloud89-garage /garage status
 source control-plane/.secrets/s3-tenant1.env 2>/dev/null || source control-plane/.secrets/tenant1.env
 aws --endpoint-url http://s3.cloud89.localhost --region garage s3 ls s3://bucket-tenant1/
 
-#Test Inspecter qui est branché sur quel réseau
+# Test Inspecter qui est branché sur quel réseau
 docker network inspect cloud89-socle net-tenant1 net-tenant2 --format '{{.Name}} : {{range .Containers}}{{.Name}} {{end}}'
 
 
@@ -269,10 +272,6 @@ curl -s -o /dev/null -w "Tenant2 DB: %{http_code}\n" http://tenant2.cloud89.loca
 echo "--- GARAGE S3 ---" && \
 docker exec cloud89-garage /garage status 2>&1 | tail -n 3
 ```
-
-
-
-
 
 
 

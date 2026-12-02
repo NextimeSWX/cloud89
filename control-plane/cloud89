@@ -98,7 +98,7 @@ EOSEC
 
     # 5. Configuration Caddy isolée avec healthcheck actif (EX-03 / EX-08)
     cat << EOCADDY > "$CONF_DIR/$TENANT.conf"
-http://http://$TENANT.cloud89.localhost, http://app.$TENANT.cloud89.localhost {
+http://$TENANT.cloud89.localhost, http://app.$TENANT.cloud89.localhost {
     reverse_proxy app-$TENANT-1:3000 app-$TENANT-2:3000 {
         health_uri /health
         health_interval 2s
