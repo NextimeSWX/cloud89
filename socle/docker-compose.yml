@@ -1,13 +1,17 @@
+# Réseau partagé entre les services.
 networks:
   cloud89-socle:
     name: cloud89-socle
     driver: bridge
 
+# Données de Caddy conservées entre les redémarrages.
 volumes:
   caddy_data:
   caddy_config:
 
+# Services lancés par Docker Compose.
 services:
+  # Proxy web qui distribue les requêtes.
   caddy:
     image: caddy:2
     container_name: cloud89-caddy
@@ -22,6 +26,7 @@ services:
     networks:
       - cloud89-socle
 
+  # Stockage des fichiers et objets.
   garage:
     image: dxflrs/garage:v2.5.0
     container_name: cloud89-garage

@@ -1,15 +1,16 @@
 #!/bin/bash
+# Arrête le script dès qu'une commande échoue afin d'éviter de poursuivre
+# une opération avec des ressources qui n'auraient été créées qu'en partie.
 set -e
+ 
+ 
 
-BASE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-LOG_FILE="$BASE_DIR/control-plane/control-plane.log"
-CONF_DIR="$BASE_DIR/socle/conf.d"
-BACKUP_DIR="$BASE_DIR/backups"
-SECRETS_DIR="$BASE_DIR/control-plane/.secrets"
-
+# Les chemins de configuration, de sauvegarde et de secrets sont fournis par
+# l'environnement d'exécution. Les secrets ne sont lisibles que par leur propriétaire.
 mkdir -p "$CONF_DIR" "$BACKUP_DIR" "$SECRETS_DIR"
 chmod 700 "$SECRETS_DIR"
 
+# Ajoute une entrée horodatée au journal d'audit. Le détail est facultatif.
 log_action() {
     local caller="$1"
     local tenant="$2"
@@ -19,6 +20,8 @@ log_action() {
     echo "$(date -u +'%Y-%m-%dT%H:%M:%SZ') | CALLER:$caller | TARGET:$tenant | ACTION:$action | STATUS:$status | $detail" >> "$LOG_FILE"
 }
 
+# Un appelant ne peut agir que sur son propre tenant ; seul « admin » peut
+# intervenir sur tous les tenants. Les refus sont journalisés avant l'arrêt.
 check_auth() {
     local caller="$1"
     local target="$2"
@@ -30,6 +33,7 @@ check_auth() {
     fi
 }
 
+# Recharge Caddy après une modification de ses fichiers de configuration.
 reload_caddy() {
     docker exec cloud89-caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1
 }
@@ -43,13 +47,15 @@ create_tenant() {
     local DB_CONTAINER="postgres-$TENANT"
     local SECRET_FILE="$SECRETS_DIR/$TENANT.env"
 
-    # 1. Réseau isolé sans sortie Internet (EX-07)
+    # 1. Réseau isolé sans sortie Internet (EX-07). Ne le recrée pas s'il existe ;
+    # le proxy Caddy y est aussi connecté pour joindre les applications du tenant.
     if ! docker network inspect "$NET_NAME" >/dev/null 2>&1; then
         docker network create --internal "$NET_NAME" >/dev/null
         docker network connect "$NET_NAME" cloud89-caddy
     fi
 
-    # 2. Mot de passe DB généré aléatoirement (EX-02 / EX-11)
+    # 2. Mot de passe DB généré aléatoirement (EX-02 / EX-11). Un secret existant
+    # est réutilisé pour que les déploiements répétés gardent les mêmes identifiants.
     if [ ! -f "$SECRET_FILE" ]; then
         local DB_PASS
         DB_PASS=$(openssl rand -hex 16)
@@ -62,7 +68,8 @@ EOSEC
     fi
     source "$SECRET_FILE"
 
-    # 3. Base de données PostgreSQL 17 managée (EX-02)
+    # 3. Base de données PostgreSQL 17 managée (EX-02). Le volume nommé conserve
+    # les données même si le conteneur doit être recréé.
     if ! docker ps -a --format '{{.Names}}' | grep -qE "^${DB_CONTAINER}$"; then
         docker run -d \
             --name "$DB_CONTAINER" \
@@ -77,7 +84,9 @@ EOSEC
             postgres:17-alpine >/dev/null
     fi
 
-    # 4. Deux instances applicatives CaaS bornées et résilientes (EX-04 / EX-08)
+    # 4. Deux instances applicatives CaaS bornées et résilientes (EX-04 / EX-08).
+    # Les limites CPU/RAM bornent chaque conteneur ; les noms sont aussi leurs
+    # noms DNS sur le réseau privé du tenant.
     for i in 1 2; do
         local APP_CONTAINER="app-$TENANT-$i"
         if ! docker ps -a --format '{{.Names}}' | grep -qE "^${APP_CONTAINER}$"; then
@@ -96,7 +105,9 @@ EOSEC
         fi
     done
 
-    # 5. Configuration Caddy isolée avec healthcheck actif (EX-03 / EX-08)
+    # 5. Configuration Caddy isolée avec healthcheck actif (EX-03 / EX-08).
+    # Caddy répartit les requêtes entre les instances et vérifie leur endpoint
+    # /health avant de les considérer disponibles.
     cat << EOCADDY > "$CONF_DIR/$TENANT.conf"
 http://$TENANT.cloud89.localhost, http://app.$TENANT.cloud89.localhost {
     reverse_proxy app-$TENANT-1:3000 app-$TENANT-2:3000 {
@@ -124,6 +135,8 @@ scale_db() {
     local DB_CONTAINER="postgres-$TENANT"
     source "$SECRETS_DIR/$TENANT.env"
 
+    # Remplace le conteneur pour appliquer les nouvelles limites ; le volume
+    # PostgreSQL reste attaché, donc les données et le nom réseau sont conservés.
     docker rm -f "$DB_CONTAINER" >/dev/null
     docker run -d \
         --name "$DB_CONTAINER" \
@@ -147,6 +160,7 @@ backup_db() {
     check_auth "$CALLER" "$TENANT" "BACKUP_DB"
 
     source "$SECRETS_DIR/$TENANT.env"
+    # pg_dump écrit le dump sur stdout ; la redirection l'enregistre côté hôte.
     local DUMP_FILE="$BACKUP_DIR/${TENANT}_latest.sql"
     docker exec "postgres-$TENANT" pg_dump -U "$DB_USER" "$DB_NAME" > "$DUMP_FILE"
 
@@ -172,6 +186,9 @@ restore_db() {
         exit 1
     fi
 
+    # Vérifier le dump avant de supprimer l'existant évite de détruire la base
+    # lorsqu'aucune sauvegarde n'est disponible.
+    # La restauration repart ensuite d'un volume neuf : son contenu actuel est perdu.
     docker rm -f "$DB_CONTAINER" >/dev/null 2>&1 || true
     docker volume rm "vol-db-$TENANT" >/dev/null 2>&1 || true
 
@@ -187,12 +204,16 @@ restore_db() {
         -e POSTGRES_PASSWORD="$DB_PASSWORD" \
         postgres:17-alpine >/dev/null
 
+    # Attendre que PostgreSQL accepte les connexions avant d'importer le dump.
     until docker exec "$DB_CONTAINER" pg_isready -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; do
         sleep 0.5
     done
 
+    # Envoie le fichier de sauvegarde à psql via stdin pour restaurer son contenu.
     docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" < "$DUMP_FILE" >/dev/null
 
+    # Le temps mesuré inclut l'arrêt, la recréation, l'attente de disponibilité
+    # et l'import ; il est journalisé comme indicateur de RTO.
     local END_TS
     END_TS=$(date +%s.%N)
     local DURATION
@@ -207,6 +228,7 @@ status_tenant() {
     local TENANT="$2"
     check_auth "$CALLER" "$TENANT" "STATUS"
     log_action "$CALLER" "$TENANT" "STATUS" "ACCEPTED" ""
+    # Affiche l'état des conteneurs dont le nom contient celui du tenant.
     docker ps --filter "name=$TENANT" --format "table {{.Names}}\t{{.Status}}\t{{.Image}}"
 }
 
@@ -215,6 +237,8 @@ delete_tenant() {
     local TENANT="$2"
     check_auth "$CALLER" "$TENANT" "DELETE_TENANT"
 
+    # La suppression des conteneurs et du réseau ne supprime pas le volume DB :
+    # les données restent disponibles pour une éventuelle réutilisation.
     docker rm -f "app-$TENANT-1" "app-$TENANT-2" "postgres-$TENANT" >/dev/null 2>&1 || true
     docker network disconnect "net-$TENANT" cloud89-caddy >/dev/null 2>&1 || true
     docker network rm "net-$TENANT" >/dev/null 2>&1 || true
@@ -225,6 +249,8 @@ delete_tenant() {
     echo "Tenant '$TENANT' supprimé."
 }
 
+# L'option --as simule l'identité de l'appelant pour les contrôles d'accès ;
+# sans elle, toutes les commandes sont exécutées avec le rôle administrateur.
 if [ "$1" == "--as" ]; then
     CALLER="$2"
     shift 2
@@ -232,6 +258,8 @@ else
     CALLER="admin"
 fi
 
+# Après le retrait éventuel de --as, les arguments suivent l'ordre commande,
+# tenant, puis paramètres propres à la commande (par exemple CPU et mémoire).
 CMD="$1"
 TENANT="$2"
 
@@ -240,6 +268,7 @@ if [ -z "$CMD" ] || [ -z "$TENANT" ]; then
     exit 1
 fi
 
+# Chaque branche délègue à une fonction qui vérifie les droits avant d'agir.
 case "$CMD" in
     create)     create_tenant "$CALLER" "$TENANT" ;;
     status)     status_tenant "$CALLER" "$TENANT" ;;
