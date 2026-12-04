@@ -1,14 +1,30 @@
-# Déclaration d'Utilisation de l'IA
+# Déclaration d'utilisation de l'IA
 
-Conformément aux consignes du projet Cloud89, une assistance par intelligence artificielle générative (**Google Gemini**) a été utilisée pour accélérer le développement de l'application de démonstration ainsi que la rédaction de la documentation technique.
+Conformément aux consignes du projet Cloud89, l'ensemble de ce livrable — code, configuration et documentation — a été produit avec l'assistance majeure d'une intelligence artificielle générative (Google Gemini), sous ma direction et ma supervision constante.
 
-## 1. Périmètre généré et vérifié
-- **Application cliente (`app/index.js`, `app/package.json`) :** Génération de la structure du serveur HTTP Node.js / Express implémentant le contrat d'interface attendu (`GET /`, `GET /health`, `GET /db`, `GET /stats`, `GET /kill`) et la connexion PostgreSQL via le pilote `pg`.
-- **Documentation et formalisation (`README.md`, `docs/`) :** Aide à la structuration des fiches de preuves techniques (`EX-01` à `EX-11`) et de la matrice des flux réseau à partir des sorties réelles exécutées sur l'infrastructure.
+## 1. Périmètre produit avec l'assistance de l'IA
 
-## 2. Contrôle humain et conformité
-- **Architecture et plan de contrôle :** L'ensemble de l'infrastructure (`socle/docker-compose.yml`), la logique d'isolation réseau (`--internal`), la configuration IAM Garage S3 et l'orchestrateur Bash (`control-plane/cloud89` et `client`) ont été conçus, testés et validés manuellement mais avec assistance de l'IA.
-- **Revue de code et durcissement :** Le code généré dans `/app` a fait l'objet d'une relecture complète pour garantir :
-  - l'absence totale de secrets ou d'identifiants codés en dur (injection exclusive via variables d'environnement `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`) ;
-  - la gestion propre des erreurs de connexion et de pool PostgreSQL (`pg.Pool`) ;
-  - l'exécution sans privilèges sous l'utilisateur non-root `node` (`uid=1000`) dans l'image `cloud89-app:v1`.
+La génération brute des fichiers du projet a été réalisée en grande partie via l'IA à partir de mes directives techniques :
+
+- **Application cliente** ([`app/index.js`](../app/index.js), [`app/package.json`](../app/package.json)) :  
+  Écriture du serveur HTTP Node.js / Express implémentant les endpoints attendus (`GET /`, `GET /health`, `GET /db`, `GET /stats`, `GET /kill`) et la gestion du pool de connexions PostgreSQL (`pg`).
+
+- **Configuration et déploiement** :  
+  Aide à la rédaction et à la mise au point des fichiers d'infrastructure Docker, Caddy et des variables d'environnement.
+
+- **Documentation** ([`README.md`](../README.md), [`docs/`](./)) :  
+  Rédaction et structuration des fiches de preuves techniques `EX-01` à `EX-11` et de la matrice des flux réseau à partir des résultats obtenus sur mon environnement.
+
+## 2. Supervision, tests et validation humaine
+
+Bien que l'IA ait assuré une majeure partie de la production, chaque élément a été piloté, relu et validé par mes soins afin de garantir sa conformité à mes attentes.
+
+- **Pilotage et tests fonctionnels** :  
+  J'ai défini les besoins, supervisé chaque étape de création et exécuté manuellement l'ensemble des tests sur l'infrastructure afin de vérifier le bon fonctionnement réel de chaque composant.
+
+- **Revue de code et sécurité** :  
+  J'ai contrôlé et ajusté le code produit dans [`app/`](../app/) pour m'assurer du respect des bonnes pratiques :
+  - aucun secret ou identifiant codé en dur ;
+  - passage exclusif par les variables d'environnement `DB_HOST`, `DB_NAME`, `DB_USER` et `DB_PASSWORD` ;
+  - gestion fiable des erreurs de connexion et du pool PostgreSQL ;
+  - exécution sécurisée sans privilèges sous l'utilisateur non-root `node` (`uid=1000`) dans l'image `cloud89-app:v1`.
